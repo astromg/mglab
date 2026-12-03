@@ -70,6 +70,11 @@ There are no build, lint, or test commands — nothing in the repo defines them.
     (`from ffs import FFS`, pickles of `stats` dicts). Superseded by `ffs_scan.ipynb`; the analysis
     notebook for the new database is still to be written.
   - `ocm_data_stats.ipynb` — counts science/flat frames per night for an annual observation report.
+  - `frames_index.ipynb` — the frames index, shared by all OCM work (2026-11-24; replaces the one that was in
+    `calibration_check/`): full header dump of all raw frames of nights `N_START..N_STOP` for the telescopes in `TELS`
+    → `~/data/ocm_frames/<tel>/<night>.parquet`, one row per frame, one column per card + `file`, `night` (empty cards
+    → missing; a card with mixed types in a night → text; no COMMENT/HISTORY). Skips nights already there unless
+    `OVERWRITE`. `RAW_ROOT` = `/work/vela/oca/fits` (mizar) or `/data/fits` (observatory). ~0.03 s per frame on mizar.
   - `calibration_check/` — detector stability from the calibration frames (zeros, darks; flats later), notebooks only,
     no library, written simply in the user's style (the user's own cell text stays as written).
     - `calib_stack.ipynb` — **the user's working notebook (ask before editing it)**. For nights `N_START..N_STOP`
@@ -80,9 +85,8 @@ There are no build, lint, or test commands — nothing in the repo defines them.
       message and the dark cells do nothing). Images cut in bands of `SEG` rows (memory).
       Clipping: reject |x - pixel median| > 5 x max(pixel MAD, read noise) — the floor matters, with ~10 frames the
       pixel MAD alone over-clips (std 4-6x too low in 0.3 % of pixels). `std_excess` = sqrt(std_dark² - bias_std²).
-    - `frames_index.ipynb` — headers of all raw frames of a night → `~/data/ocm_frames/<tel>/<night>.parquet` (one row
-      per frame, full path + selected cards; skips nights already there). `calib_stack`, `bias_qc`, `dark_qc` read it;
-      their old header-scan cell is kept commented out.
+    - `calib_stack`, `bias_qc`, `dark_qc` read the frames index (`ocm/frames_index.ipynb`); their old header-scan cell
+      is kept commented out.
     - `bias_view.ipynb`, `dark_view.ipynb` — one cell per map (image + histogram, limits set by hand at the top of the
       cell); `calib_trends.ipynb` — level of every stack in time, bar = per-pixel noise.
     - `bias_qc.ipynb`, `dark_qc.ipynb` — every zero / dark of one night against a reference stack: z = (frame - ref mean)
@@ -93,6 +97,19 @@ There are no build, lint, or test commands — nothing in the repo defines them.
     - `fft_fields.ipynb` — six real fields from nights 1344-1345, all at once: image and its 2D power spectrum per row (`ZOOM`); no window, no radial profile.
     - `zb08_red.ipynb` — zb08 in Ic / i / z: flats, night sky raw vs `_zdf` (fringing, not removed by OFP), FFT of a flat and a star field, and the **pupil ghost** ("donut", hole ~6 % in z) over many frames: weaker with a bright high Moon, it rotates/moves with `ROT-MECH`; sections 10-12 (2026-11-03, on night-1347 dome flats at `ROT-MECH` 79.9 and the 1345 master flats): edge profile and spectrum of the hole, band correlation between filters, the first ghost model (Fourier series in angle per ring around the hole centre), 13 the ghost separated from the Ic / V colour difference and the first corrected Ic flat, 14 the all-angle test (dome), 15 the same on OFP twilight master flats Ic and z, 16 the same-star photometry against the ghost model, each with its own "Co wyszło"; overall findings of 1-9 at the end (2026-11-01).
     - `samestar_phot.py` — same-star differential photometry from the OFP `_ap.txt` of fields seen on >= 5 nights; residual vs the change of 2.5 log(flat_z / flat_r) at the star → `~/data/ghost/<tel>_<filter>_samestar.parquet` (z, Ic, r done). Result (section 9 of `zb08_red`): slope z 0.53 ± 0.11, Ic 0.22, r 0.03 against the z/r flat ratio; against the ghost model alone (section 16) z 0.89, Ic 0.96 — the ghost is almost entirely added light.
+    - `zb08_rot_1356.ipynb` — (2026-11-25) the rotator series of night 1356 (twilight z at 10 angles, Ic / V at 4):
+      ghost centre, polar view, round part = radial profile, SVD vs per-ring Fourier, injection test (5-7); rotation
+      separation detector / tube (8) and detector / rigid tube / ghost with its own centre (9). Each section has its
+      "Co wyszło".
+    - `zb08_z_masters.ipynb` — (2026-11-25) the round ghost model (profile from 1356 z / V) on the 35 OFP z master flats
+      of nights 1340-1368: centre per master, centre vs `ROT-MECH` (circle about the rotator axis, old-`ROT-MECH`
+      offset), ghost strength, correction test → `~/data/ghost/zb08_z_ghost_profile_1356.csv`,
+      `~/data/ghost/zb08_z_masters_ghost.parquet`.
+    - `samestar_ghost.py` — same-star measurements of the z science frames (OFP `_ap.txt`) with the master flat OFP
+      used for each frame (the flat copy in the frame directory) → `~/data/ghost/zb08_z_samestar_ghost.parquet`.
+    - `zb08_z_stars.ipynb` — (2026-11-26) the ghost model tested on those stars: strength k per term / per r zone
+      (sparse least squares with frame zero points and star means), stars with a stable pixel position, profile
+      measured from the stars.
     - `sky_maps.py` — block-median maps (16 px) of master flats and night-sky frames (raw - zero, `_zdf`, flat used) of one filter + header values → `~/data/ghost/<tel>_<filter>_{maps.npz,frames.parquet}`; frames chosen from the frames index `~/data/ocm_frames/<tel>/`. z done (43 flats, 56 frames, nights 1290-1345).
   - `flats/flat_windows.ipynb` — (2026-11-10, Polish text at the user's request) when sky flats are possible per
     telescope / filter: TOI flat log from NATS (`tic.status.<tel>.toi.flat`, appended to `~/data/flats/flat_log.parquet`,
@@ -227,132 +244,87 @@ Two consequences that should drive design decisions here:
   have already computed and understood. Propose such a change and wait for a yes; the same goes for
   quietly swapping the method behind an existing function.
 
-## Current state (last updated: 2026-11-06)
+## Current state (last updated: 2026-11-24)
 
-### `ocm/ghost/` — anomalies in reduced frames, zb08 pupil ghost (sessions of 2026-11-01..03, paused)
+### Where we work now (from 2026-11-24): host `mizar`, Warsaw
 
-- **Done:** `fft_basics` / `fft_fields` (the user's learning notebooks), `zb08_red` sections 1-12 with findings; vault note
-  `Domain/Instruments/zb08 Red Fringing and Pupil Ghost.md` is the full write-up (kept current).
-- **Goal (user):** remove the ghost from the Ic / z flats without spoiling the rest of the flat.
-- **Findings:** red fringing (z/Ic/i, additive, not removed by OFP); pupil ghost "donut" (hole ~6 % z, ~3 % Ic twilight)
-  roughly camera-fixed, weaker under a high Moon / towards the Sun (stray-light hypothesis); same-star test: largely
-  **additive** (against the ghost model alone, section 16: z 0.89, Ic 0.96, r 0.02) → OFP z photometry off by up to ~0.12 mag between hole and ring, a few % for usual shifts.
-- **Dome-flat rotation series, night 1346** (science frames, OBJECT `domeflat`, Ic/V alternating, `zb08c_1346_76584` ..
-  `85423`; analysed ad hoc only — block maps `~/data/ghost/zb08_1346_dome_maps.npz`, scripts
-  `~/data/ghost/scratch_1346/`). The user fixed the rotator telemetry mid-series: up to `80168` `ROTATOR` == `ROT-MECH`
-  (old wrong reading, angles 20-100), from `82034` on `ROT-MECH` = `ROTATOR` - 180 (angles 31.7-149.9). Ic frames order
-  smoothly with angle across both scales: old ≈ new `ROT-MECH` + ~70-100 deg (rough). Hole r ~395 px shifts by tens of
-  px (decentration), inner crescent and spider rotate; dome Ic hole 0.94-0.95; V nearly free (~0.3 %). Ic 300 s only
-  ~1100 ADU, V 300 s saturates.
-- **Night 1347 dome flats** (B / V 100 s / Ic 600 s at `ROT-MECH` 19.9, 79.9, 119.9, 159.9; z 1200 s at 19.9 only ~200 ADU;
-  V 600 s saturated) added to the same block-map file; scripts `~/data/ghost/scratch_1347/`. The hole jumps ~30-40 px
-  between frames independently of the angle (also within 1347) — suspect filter re-seating at each wheel move (or focus);
-  a ghost model needs its centre per flat. Proposed to the user (not yet taken): Ic,Ic,Ic vs Ic,V,Ic,V at one angle, a
-  focus offset, z with ~1500+ ADU, i, all at 79.9.
-- **Sections 10-12:** hole edge is a circle (centre (1082, 811), r ~407 px at 79.9), steep part 30-40 px, crest ~100 px
-  out; < ~32 px (PRNU) and mostly 32-64 px (dust) common to all filters, ~128-512 px the ghost band, blue filters share a
-  detector-fixed ~250 px lattice absent in red → working split: < ~64 px from V, ~64-500 px ghost to model, > ~500 px
-  from the filter's own flat. **First model** (section 12): per 4 px ring a Fourier series in angle (M = 2-4, 4-sigma
-  clip) on Ic / V removes the ghost (large-scale rms 3.4 % → 0.2 %) and keeps small scales (corr 0.96-0.98).
-- **Section 13:** the colour difference Ic / V taken as a 2nd-order polynomial S fitted where the ghost is assumed absent
-  (r < 340 px and r > R_END); shape of S stable to ~0.2 % for R_END 800-1000 (700 too small); ghost model on Ic / V / S,
-  corrected Ic = Ic / model — the donut is nearly gone, corrected Ic / V ≈ S.
-- **Section 14 (all-angle test, 15 dome Ic flats 1346/1347, centre + S + model per flat):** rms of Ic / V between angles
-  median 1.78 % → 0.43 % (same-angle floor 0.2 %). Left: spider and the inner crescent arc (both rotate).
-- **Section 15 (twilight master flats, 12 evenings 1300-1345 + 2 mornings, Ic / V and z / V):** rms between sessions
-  Ic 0.63 → 0.14 %, z 0.71 → 0.16 % (median). z ghost = wide annulus with an outer edge at ~850-950 px (hence R_END 1000,
-  model to 1100 px there), centre nearly fixed ~(930, 958) whatever the angle; Ic twilight centres from the four cuts are
-  unreliable (residual arcs where they are off). Session 1305 w (and 1306 w) is a bad twilight.
-- **Section 16 (same-star photometry vs the ghost model alone):** slope z 0.89 ± 0.08, Ic 0.96 ± 0.08, r control 0.02 —
-  the ghost is (almost) entirely added light; the k 0.53 / 0.22 of section 9 was diluted by real z/r flat differences in
-  P. Flat / G removes the dependence; rms of moved stars z 35.0 → 29.2 mmag, Ic 36.0 → 32.0. OFP error in z up to ~0.12 mag
-  between hole and ring crest (Ic ~0.07), a few % for usual field shifts. One z model (1345 w) served nights 1290-1345.
-- **Open / next:** centre from a circle fit to the whole edge (Ic); spider and crescent arc as their own components;
-  how to deliver it (a ghost map per filter / per twilight for OFP?) — the user's call. Whether the ghost shape is common
-  to Ic / i / z (then a median over filters) waits for a good z dome flat. Nothing in `ghost/` is committed.
+- OCM data is under **`/work/vela/oca`**, not `/data`: `fits/<tel>/{raw,processed-ofp}/` (iris, jk15, wk06, zb08, raw
+  up to the current night), `misc/allsky/<YYYYMMDD>/` (jpg archive), `misc/synced/` (night_log, weather, ...),
+  `analytic/<tel>_report.parquet`. No raw allsky FITS (`allsky_raw`) seen here. Scripts with `/data/...` paths need
+  them mapped.
+- Local output goes to `~/data` (= `/home/mgorski/data`), as before; it holds `ffs_db`, the frames index `ocm_frames/` (wk06 / jk15 1365-1368, zb08 1340-1368) and `ghost/` (z ghost profile, masters table). Everything else computed
+  in `~/data/` (allsky, ghost, ocm_bias/dark, ocm_frames, flats) **stayed on the observatory laptop** — recompute from
+  `/work/vela/oca` when needed; the READMEs (`ocm/allsky/`, `ocm/flats/`) and the vault carry the conclusions.
+- `~/src/pyaraucaria` (mgorski_dev) is cloned here too. Everything in the repo is committed (790d4a1, 2026-11-14).
 
-### `ocm/calibration_check/` — detector stability from zeros and darks (session of 2026-10-30..11-01)
+### `ocm/allsky/` — cloud detection (2026-10-27..11-14); details and reproduction in `ocm/allsky/README.md`
 
-- **Done:** frames index → per-pixel stacks (bias `mean/std/nclip`, dark `mean/std_excess/nclip`) → views, trends,
-  per-frame QC of one night (`bias_qc`, `dark_qc`). The user works in the notebooks directly and simplifies them in
-  their own style (cells without functions, settings at the top of each cell); keep their edits, don't "fix" them.
-- **Data so far:** frames index for wk06 nights 1200..1340 (88 nights with frames); none for zb08 yet (the run failed:
-  `/data` was gone for a while: on Wi-Fi "oca internet" the resolver 192.168.20.1 timed out, `perun.oca.lan` did not
-  resolve and the autofs NFS mount vanished; it came back by itself — "oca vlan" or cable is safer). Before a scan,
-  check that `/data/fits/<tel>/raw` exists: an empty archive looks like nights without frames. Bias stacks wk06 1300..1340 (four blocks; recomputed with the current clipping only where the user
-  ran them) and zb08 1300_1310; dark stack wk06 1330_1340 (900 s; the only darks nearby are night 1332; earlier ones
-  1263/1264/1267). Old files from earlier methods (`*_900s_*`, `*_median`, `*_std_mad`) may still lie in `~/data/ocm_*`.
-- **Findings:** wk06 bias ~300.1 ADU, read noise ~7 ADU, each frame's level jumps ~0.75 ADU (no trend between
-  series/nights/T-CAM), pattern incl. ~256 px blocks identical over 40 nights; no overscan. wk06 dark ~0.005 ADU/s with
-  a strong gradient (bottom ~3, top ~7 ADU / 900 s), bands of 512 columns, ~1900 hot pixels > 0.1 ADU/s (hottest 29.8
-  ADU/s, Poisson-stable, slightly non-linear at 1800 s). zb08 zeros have the known interference stripes (vault
-  `Domain/Instruments/zb08 Camera Noise.md`): ~3 clipped values per pixel, std 8.3 vs 7.0. wk06 zero
-  `wk06c_1343_50355` had extra noise only in columns 0-470 (a partial readout disturbance; global zsig hardly sees it).
-- **Open / next:** user's decision on a local zsig (per column/row strips) and a local-noise panel in `bias_qc`
-  (tried, reverted at the user's request); why dark zsig jumps 0.87-1.07 between darks; build the zb08 index and
-  stacks; threaded header reading in `frames_index` (offered, not decided); `calib_trends` not run on a full set yet;
-  flats later; OFP's per-series dirs (`processed-ofp/{zeros,darks}/`) as an alternative index, not used.
-- Don't recompute stacks / scan many nights on my own: one verification case only, never while the user's kernel reads
-  `/data`.
+- **Method settled** (`allsky_lib.py`): expected stars from the frame's zero point → `transp`, `star_seen`, star maps;
+  derotated difference → difference regions; `StateTracker` → clear / thin / cloudy / overcast + veil; marks red /
+  yellow; no measurement above Sun −18 deg (auto exposure lags).
+- **Production**: service `allsky_overwatch` (oca_overwatch, services01, unit `oca_allsky_overwatch`; the user deploys)
+  since 2026-10-30, star part from the raw FITS since 2026-11-13 (constant zp 13.86, per-star factors; 18/21 telescope
+  losses caught vs 10/21 for jpg, but only 3 cloud episodes and no Moon yet). TOI and oca_monitor show its state.
+- **Camera change 2026-11-06** (RAW16 FITS, jpg rotated −39.1): the service has the new `CAMERA_PARAMS`, **mglab
+  `allsky_lib.py` still has the old model** (needs a per-date model / refit with `allsky_camera.py`).
+- The JPEG tone-curve correction (false marks near the Moon) is in mglab only, not in the service.
+- **Next**: FITS on moonlit nights; tone curve to the service; drop the −18 deg rule with the FITS exposure; Sun term
+  in `zp_clear`; clear-reference difference (`allsky_diff.py`).
 
-### `ocm/allsky/` — cloud detection (sessions of 2026-10-27..30)
+### `ocm/flats/` — sky flat windows (2026-11-10); `ocm/flats/README.md`, vault `Domain/Instruments/OCM Sky Flat Windows.md`
 
-- **The method is settled and documented** (`allsky_lib.py`, report `~/data/allsky/report/allsky_report.html`): stars
-  expected from the frame's own zero point (optional calibration) → `transp`, `star_seen`, star maps; derotated difference
-  → `diff_ls_n`, difference regions; `StateTracker` → clear / thin / cloudy / overcast + **veil** (transp below thin while
-  star_seen ≥ 0.8); `zp_clear` **learned** (median of clear-looking frames, 14 nights; (9.03, −2.45) on Oct 2026 vs the
-  hand fit (8.95, −2.10)) — to be watched for two weeks and checked back. Marks (user): red = hides everything (star sure,
-  or difference sure only where stars cannot tell), yellow = cirrus / uncertain / whole sky under a veil, light cyan area = Moon.
-  Fixed segments dropped for good. Checked on ten nights and against the telescopes (report 3–4); levels kept (too few
-  cloudy telescope points to tune).
-- **Service `allsky_overwatch` v2 in production on services01 since 2026-10-30** (unit `oca_allsky_overwatch`, run as
-  poweruser; the user updates it himself: `git pull`, restart). Publishes `…allsky_overwatch.clouds` per night frame (state, veil,
-  marks shares, indicators, `zp_coeffs`, `files`); messages on `tic.status.ocm.messages` only when the sky gets worse /
-  clears: thin/veil → `CLOUDS INFO`, cloudy → `CLOUDS WARNING`, overcast → `CLOUDS ALERT`, clear → `INFO`; `CLOUDS INFO`
-  "<tel> is pointing into (thick) clouds" for an observing telescope in yellow/red. Display pictures (not an archive) for
-  the last 10 frames in `/data/misc/oca_overwatch/allsky/` (dir made by the user, poweruser 775): `_marks.png` (codes 0–3),
-  `_stars.jpg`, `_diff.jpg` (on the frame itself: star rings, difference blended in colour; Moon = light cyan area, the
-  whole circle above the horizon). `marks` shares in the message exclude the veil (flag `veil`); `telescopes` field =
-  where each observing telescope points (red / yellow / null). zp history `~/.local/state/allsky_overwatch/`, seeded
-  from the repo. Memory flat so far (the user watches it for a few days). All committed and pushed (oca_overwatch
-  `master` 1b159bb); services01 needs `git pull` + restart for the latest commits.
-- **Around it, all committed and pushed (2026-10-30)**: TOI (`main` d1e0fa4): field Clouds (one word, grey / yellow /
-  orange / red), lamp ALLSKY OW, colours of the CLOUDS labels, cloud icon in the telescope table. weather_overwatch's
-  zero point dated by `meta.ts` (zero_monitor arrives 5–45 min late). oca_monitor (`master` bd6fc45): mask overlay on the
-  allsky page, tabs AllskyStars / AllskyDiff out of the rotation, page **Sky** in panel 02 (clouds, phot_zero, fwhm;
-  Weather keeps wind, temperature, humidity, power), chart `clouds` (state band — veil hatched —, yellow / red sky
-  shares, current-time line), TOI's icons in the telescope table incl. the cloud. Convention (user): allsky pictures
-  shown as the camera takes them (north turned by theta from the burned-in N/E/S/W); telescope dots and the wind
-  arrow follow the camera model. Sounds for the CLOUDS labels (`pages/message.py`) still the user's to pick.
-- **Tone curve (2026-10-30, in mglab `allsky_lib.py` only — the service copy now differs)**: false star marks next to the
-  Moon come from the JPEG tone curve (a star on a brighter background looks up to ~1 mag fainter). `RESPONSE_BKG` /
-  `RESPONSE_DIM` + `response_dim` (relative to the zero point's stars: zp / transp unchanged) in `star_expectation(dim=)`
-  and the star dim map; measured on clear twilights during telescope flats and clear moonlit nights (they agree).
-  Checked on 10-27/29/30 (half of the yellow near the Moon gone, red gone, cloudy night ~-12 % yellow). Study scripts in
-  the session scratchpad only. To do: whole nights + report, then copy to the service; learn the curve automatically from
-  flat twilights; maybe ring noise around the Moon for the rest.
-- **Twilight -18 (2026-10-31, uncommitted in mglab, oca_overwatch, TOI, oca_monitor)**: the camera's auto exposure lags
-  at dusk (a clear sky looked overcast→thin from Sun -16 to -18). Above -18 clouds are not measured: `StateTracker(sun_max
-  =-18)`, twilight out of the smoothing (both lib copies), service state "twilight" with no marks / telescopes / alarms,
-  "twilight" light blue in TOI and oca_monitor. oca_monitor tabs: Clouds, Allsky (plain, out of rotation), CloudsDiff,
-  CloudsStars. Veil shown as a dashed yellow circle at 30 deg + the word, no longer a whole-sky fill (lib renderers `veil=`, service, monitor).
-- **Camera change 2026-11-06 (night 11-05/06, a test night: cloud values on NATS untrustworthy ~05:00 UT until the
-  service swap)**: camera on RAW16; `process_ocm` (fork `~/src/allsky`, deployed on the RPi 06:59 UT) writes the 16-bit
-  Bayer frame as Rice FITS with exposure / gain / temperature in the header → `/data/misc/allsky_raw/<YYYYMMDD>/
-  <YYYYMMDD>_HHMM.fits` (1520 x 1021, kept 7 days), and rotates the jpg archive by -39.1 instead of -30 (north up).
-  `CAMERA_PARAMS` (611.18, 623.42, 0.031, ...) prepared in oca_overwatch and oca_monitor (uncommitted, the user deploys);
-  **mglab `allsky_lib.py` still has the old model** — nights from 2026-11-06 need the new one (a per-date model). To do:
-  refit with `allsky_camera.py` on clear frames after the switch; use the FITS exposure (twilight, tone curve). Vault:
-  `Projects/Automation/allsky_pipeline.md`.
-- **Raw FITS study (2026-11-12, nights 11-06..12, no Moon yet)**: FITS star photometry (constant zp 13.86, per-star
-  factors, local transparency within 12 deg) beats the jpg against the telescopes (18/21 vs 10/21); the difference
-  gains nothing. In the service since 2026-11-13 (star part from FITS when valid). Details in `ocm/allsky/README.md`.
-- **The analysis laptop stays at the observatory (2026-11-14)**: `~/data/` is not synchronised; the repo carries the
-  conclusions and the reproduction steps in `ocm/allsky/README.md` and `ocm/flats/README.md`.
-- **Next**: the clear reference frame study (`allsky_diff.py`: ageing, cloudy night
-  start, join the marks?); a Sun term in zp_clear.
-- **This machine**: `~/src/pyaraucaria` (mgorski_dev) cloned, a declared editable dependency since 2026-11-01. Old study material in `~/data/allsky/attic/`.
-  mglab `ocm/allsky/` committed and pushed 2026-10-30 at the user's request (8e9fa6b); `ocm/allsky/.idea/` left out.
+- Sky rate model vs geometric Sun altitude from the TOI flat log (1025 frames, 10-29..11-07): wk06 / zb08 windows
+  ~16-22 min per filter, all / 7 of 8 filters per session; jk15 ~11-13 min, ~4 filters. TOI's `h_sun` is up to 1.5 deg
+  too high near the horizon.
+- Open: why the log stops after 11-07; the sample expires from NATS ~2026-12-07 (the saved parquet is on the
+  observatory laptop).
+
+### `ocm/ghost/` — zb08 pupil ghost (2026-11-01..03, resumed 2026-11-25); vault `Domain/Instruments/zb08 Red Fringing and Pupil Ghost.md`
+
+- Goal (user): remove the ghost from the z (then Ic) flats without spoiling the rest. **Now (2026-11-26, user): get
+  the ghost model right first; OFP implementation later.** The ghost is almost entirely **added light** (`zb08_red`
+  section 16) → OFP z photometry off by up to ~0.12 mag.
+- Settled 2026-11-25 (`zb08_rot_1356`, `zb08_z_masters`): the ghost = a **round radial profile** about its own centre
+  (hole 7 %); the same profile from z alone (rotation separation) and from z / V. Non-round structure in z / V (bright
+  lobe at the bottom, second ring) is **detector-fixed z flat**, not ghost — don't model it (Fourier M ≥ 1 / SVD K ≥ 2
+  partly eat it). The centre circles the rotator axis (~928, 1012), R ~46 px, 8 px rms over the month; old
+  `ROT-MECH` (< night 1346) = new + 93..96 deg. Strength constant (±3 %). Master / round model: rms between angles
+  0.80 → 0.43 % (floor 0.33 %); left: spider vanes, thin rings on the edges.
+- OFP (read-only clone, `fits_proc/modules/stacker.py` `FlatStacker`, `tools/images_stacking.py`
+  `_master_flat_reduction`): master flat = median of 7 frames at one angle, science / (master / median). Natural plug-in:
+  divide the z master by the ghost model when it is stacked (centre fitted on the master or from `ROT-MECH`).
+- Settled 2026-11-26 (`zb08_z_masters` sections 7-8): the ghost is a **blurred pupil image** — bright annulus
+  r ~380-870 px (+7.4 % in z) with the spider shadows in it; the "hole" is the secondary's shadow (no added light).
+  Spider vanes lie only inside the annulus and one pair passes through the ghost centre (not the rotator axis) → the
+  spider is part of the ghost. Same shape in z, Ic, i (from filter / V masters): Ic = 0.478 × z, i ≈ 0.20 × z, residual
+  ~0.1 % in every zone incl. the slope inside the hole and the fall outside → those belong to the ghost too.
+  Profiles: `~/data/ghost/zb08_ghost_profiles_fV_masters.csv`.
+- 2026-11-26 (`zb08_z_masters` 9-11): blurred-annulus model fits the profile to ~0.14 % (r_in 372, r_out 905,
+  core blur 31 px, broad wing ~250 px carries the slope in the hole and the outer tail); common ±0.2 % ripples in z / Ic
+  / i → use the empirical profile (smoothed 8 px) × filter amplitude. Vanes narrow (~6-10 px opaque), their offset
+  from the centre not measurable; a vane map does not improve the correction. Ghost centre moves with **telescope
+  altitude**, ~1.2 px/deg in the tube frame (same-angle pairs 6.6 → 2.5 px), but corrections with it don't beat the
+  plain circle: after correction the ring edges keep ~0.22 % rms (floor 0.14 %), limited by the per-angle-group
+  errors of the absolute centres.
+- 2026-11-26 stars (`zb08_z_stars`): the model is right — for stars with a stable pixel position k_G = 0.99 and
+  k ≈ 1 in every zone (hole incl. its slope, edges, annulus; outside 0.93) → the whole profile is ghost (added light).
+  Fitted centre beats `ROT-MECH`. The non-ghost differences between nightly masters (twilight gradient, small scales)
+  are errors for stars too (k ≈ 1) → a multi-session ghost-free flat would beat one nightly master.
+- Open: a better absolute centre per master; Ic the same way; how to build the production flat (ghost-free,
+  averaged over sessions?); the twilight-sky gradient fixed in the tube frame (main evening / morning difference).
+- Next (2026-12-01, user): the user will derive the ghost model **themselves** with a simple 6-step procedure
+  (filter / V pairs → polar image + Fourier in angle for the centre and m = 0 profile → angular spectrum + phase vs
+  rotator test → SVD of the profiles for shape and amplitudes → linear circle fit of the centre → check); recipe in
+  auto-memory `ghost-model-procedure`. Guide, don't do it for them.
+
+### `ocm/calibration_check/` — detector stability from zeros and darks (2026-10-30..11-01)
+
+- Frames index → per-pixel bias / dark stacks → views, trends, per-night QC. The user works in these notebooks directly
+  in their own style; keep their edits. `calib_stack.ipynb` is theirs (ask before editing).
+- wk06: bias ~300.1 ADU, read noise ~7, frame level jumps ~0.75 ADU, stable pattern; dark ~0.005 ADU/s with a
+  gradient, ~1900 hot pixels. zb08 zeros have the known interference stripes (vault `zb08 Camera Noise.md`).
+- Open: zb08 index and stacks; local zsig (user's decision); dark zsig jumps; flats later. Don't recompute stacks /
+  scan many nights on my own: one verification case only.
 
 ### `trgb/` (unchanged since 2026-08-11)
 
